@@ -430,6 +430,215 @@ jobs:
           }
           ''', encoding="utf-8")
           sub(R / "systems/modules/Modules.java", "add(new AutoRespawn());", "add(new AutoRespawn());\n        add(new meteordevelopment.meteorclient.systems.modules.combat.MaceBot());")
+          # Villager roller, crystal bot e area mine
+          HEAD = """package meteordevelopment.meteorclient.systems.modules.%s;
+
+          import meteordevelopment.meteorclient.events.world.TickEvent;
+          import meteordevelopment.meteorclient.settings.*;
+          import meteordevelopment.meteorclient.systems.modules.Categories;
+          import meteordevelopment.meteorclient.systems.modules.Module;
+          import meteordevelopment.meteorclient.systems.modules.Modules;
+          import meteordevelopment.orbit.EventHandler;
+          import net.minecraft.world.entity.Entity;
+          import net.minecraft.world.entity.EntityType;
+          """
+          roller = HEAD % "world" + """import meteordevelopment.meteorclient.utils.player.FindItemResult;
+          import meteordevelopment.meteorclient.utils.player.InvUtils;
+          import meteordevelopment.meteorclient.utils.world.BlockUtils;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.core.component.DataComponents;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.inventory.MerchantMenu;
+          import net.minecraft.world.item.Items;
+          import net.minecraft.world.item.enchantment.Enchantment;
+          import net.minecraft.world.item.enchantment.Enchantments;
+          import net.minecraft.world.item.enchantment.ItemEnchantments;
+          import net.minecraft.world.level.block.Blocks;
+          import net.minecraft.world.phys.BlockHitResult;
+          import net.minecraft.world.phys.EntityHitResult;
+          import net.minecraft.resources.ResourceKey;
+
+          import java.util.Set;
+
+          public class VillagerRoller extends Module {
+              private final SettingGroup sg = settings.getDefaultGroup();
+
+              private final Setting<Set<ResourceKey<Enchantment>>> enchants = sg.add(new EnchantmentListSetting.Builder()
+                  .name("enchantments").description("Encantamentos desejados (vazio = qualquer).").defaultValue(Enchantments.MENDING).build());
+              private final Setting<Integer> minPrice = sg.add(new IntSetting.Builder()
+                  .name("min-emeralds").description("Preco minimo.").defaultValue(1).min(1).sliderMax(64).build());
+              private final Setting<Integer> maxPrice = sg.add(new IntSetting.Builder()
+                  .name("max-emeralds").description("Preco maximo.").defaultValue(64).min(1).sliderMax(64).build());
+              private final Setting<Boolean> onlyMax = sg.add(new BoolSetting.Builder()
+                  .name("only-max-level").description("So aceitar nivel maximo.").defaultValue(true).build());
+
+              private BlockPos lectern = BlockPos.ZERO;
+              private boolean breaking;
+              private int wait, tries, rolls;
+
+              public VillagerRoller() {
+                  super(Categories.World, "villager-roller", "Troca o pulpito ate o aldeao vender o livro desejado.");
+              }
+
+              @Override
+              public void onActivate() {
+                  breaking = false;
+                  wait = 0;
+                  tries = 0;
+                  rolls = 0;
+                  if (mc.level != null && mc.hitResult instanceof BlockHitResult hit && mc.level.getBlockState(hit.getBlockPos()).is(Blocks.LECTERN)) {
+                      lectern = hit.getBlockPos();
+                  } else {
+                      warning("Olhe para o pulpito ao ligar.");
+                      toggle();
+                  }
+              }
+
+              @EventHandler
+              private void onTick(TickEvent.Pre event) {
+                  if (mc.player == null || mc.level == null || mc.gameMode == null) return;
+                  if (wait > 0) {
+                      wait--;
+                      return;
+                  }
+
+                  if (mc.player.containerMenu instanceof MerchantMenu menu) {
+                      if (menu.getOffers().isEmpty()) return;
+                      for (var offer : menu.getOffers()) {
+                          int price = offer.getCostA().getCount();
+                          if (!offer.getResult().is(Items.ENCHANTED_BOOK) || price < minPrice.get() || price > maxPrice.get()) continue;
+                          for (var entry : offer.getResult().getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY).entrySet()) {
+                              boolean wanted = enchants.get().isEmpty() || enchants.get().stream().anyMatch(key -> entry.getKey().is(key));
+                              if (wanted && (!onlyMax.get() || entry.getIntValue() == entry.getKey().value().getMaxLevel())) {
+                                  info("Achado por %d esmeraldas depois de %d tentativas.", price, rolls);
+                                  toggle();
+                                  return;
+                              }
+                          }
+                      }
+                      mc.player.closeContainer();
+                      breaking = true;
+                      wait = 5;
+                      return;
+                  }
+
+                  boolean present = mc.level.getBlockState(lectern).is(Blocks.LECTERN);
+                  if (breaking) {
+                      if (present) BlockUtils.breakBlock(lectern, true);
+                      else {
+                          breaking = false;
+                          wait = 20;
+                      }
+                      return;
+                  }
+
+                  if (!present) {
+                      FindItemResult item = InvUtils.findInHotbar(Items.LECTERN);
+                      if (!item.found()) {
+                          wait = 10;
+                          if (++tries > 20) {
+                              warning("Sem pulpito na hotbar.");
+                              toggle();
+                          }
+                          return;
+                      }
+                      BlockUtils.place(lectern, item, 50);
+                      rolls++;
+                      tries = 0;
+                      wait = 40;
+                      return;
+                  }
+
+                  for (Entity entity : mc.level.entitiesForRendering()) {
+                      if (entity.getType() != EntityType.VILLAGER || mc.player.distanceTo(entity) > 4) continue;
+                      mc.gameMode.interact(mc.player, entity, new EntityHitResult(entity, entity.getBoundingBox().getCenter()), InteractionHand.MAIN_HAND);
+                      wait = 10;
+                      if (++tries > 6) {
+                          breaking = true;
+                          tries = 0;
+                      }
+                      return;
+                  }
+              }
+          }
+          """
+          crystal = HEAD % "combat" + """import meteordevelopment.meteorclient.systems.friends.Friends;
+          import meteordevelopment.meteorclient.utils.entity.SortPriority;
+          import meteordevelopment.meteorclient.utils.entity.TargetUtils;
+          import net.minecraft.world.entity.player.Player;
+
+          public class CrystalBot extends Module {
+              private final SettingGroup sg = settings.getDefaultGroup();
+
+              private final Setting<Integer> range = sg.add(new IntSetting.Builder()
+                  .name("search-range").description("Alcance de busca.").defaultValue(40).min(5).sliderMax(100).build());
+              private final Setting<Double> distance = sg.add(new DoubleSetting.Builder()
+                  .name("keep-distance").description("Distancia mantida do alvo.").defaultValue(3.5).min(1).sliderMax(8).build());
+
+              private boolean walking, enabledAura;
+
+              public CrystalBot() {
+                  super(Categories.Combat, "crystal-bot", "Persegue jogadores e liga crystal-aura e auto-totem.");
+              }
+
+              @Override
+              public void onActivate() {
+                  enabledAura = !Modules.get().get(CrystalAura.class).isActive();
+                  Modules.get().get(CrystalAura.class).enable();
+                  Modules.get().get(AutoTotem.class).enable();
+              }
+
+              @Override
+              public void onDeactivate() {
+                  stop();
+                  if (enabledAura) Modules.get().get(CrystalAura.class).disable();
+              }
+
+              @EventHandler
+              private void onTick(TickEvent.Pre event) {
+                  if (mc.player == null || mc.level == null) return;
+                  Entity target = TargetUtils.get(e -> e instanceof Player p && p != mc.player && p.isAlive()
+                      && !p.isCreative() && !p.isSpectator() && Friends.get().shouldAttack(p)
+                      && mc.player.distanceTo(p) <= range.get(), SortPriority.LowestDistance);
+                  if (target == null || mc.player.distanceTo(target) <= distance.get()) {
+                      stop();
+                      return;
+                  }
+                  mc.player.setYRot((float) Math.toDegrees(Math.atan2(target.getZ() - mc.player.getZ(), target.getX() - mc.player.getX())) - 90);
+                  var ahead = mc.player.getLookAngle().multiply(1, 0, 1).normalize();
+                  if (mc.player.onGround() && mc.level.noCollision(mc.player, mc.player.getBoundingBox().move(ahead.x, 0, ahead.z).expandTowards(0, -4, 0))) {
+                      stop();
+                      return;
+                  }
+                  mc.options.keyUp.setDown(true);
+                  mc.options.keyJump.setDown(mc.player.horizontalCollision);
+                  walking = true;
+              }
+
+              private void stop() {
+                  if (!walking) return;
+                  mc.options.keyUp.setDown(false);
+                  mc.options.keyJump.setDown(false);
+                  walking = false;
+              }
+          }
+          """
+          for folder, cls, code in [("world", "VillagerRoller", roller), ("combat", "CrystalBot", crystal)]:
+              (R / f"systems/modules/{folder}/{cls}.java").write_text(code, encoding="utf-8")
+              sub(R / "systems/modules/Modules.java", "add(new AutoRespawn());", f"add(new AutoRespawn());\n        add(new meteordevelopment.meteorclient.systems.modules.{folder}.{cls}());")
+
+          ex = R / "systems/modules/world/Excavator.java"
+          sub(ex, '"excavator", "Excavate a selection area."', '"area-mine", "Selecione dois cantos e o Baritone minera a area."')
+          sub(ex, "private void onRender3D(Render3DEvent event) {", """private void onRender3D(Render3DEvent event) {
+                  if (status != Status.SEL_START) {
+                      BetterBlockPos other = end;
+                      if (status == Status.SEL_END) other = mc.hitResult instanceof BlockHitResult hit ? BetterBlockPos.from(hit.getBlockPos()) : start;
+                      event.renderer.box(Math.min(start.x, other.x), Math.min(start.y, other.y), Math.min(start.z, other.z),
+                          Math.max(start.x, other.x) + 1, Math.max(start.y, other.y) + 1, Math.max(start.z, other.z) + 1,
+                          sideColor.get(), lineColor.get(), shapeMode.get(), 0);
+                  }""")
+          sub(ex, "new SettingColor(255, 255, 255, 50)", "new SettingColor(0, 110, 255, 50)")
+          sub(ex, "new SettingColor(255, 255, 255, 255)", "new SettingColor(0, 110, 255, 255)")
           FIM
           python3 patch.py
       - name: Compilar
