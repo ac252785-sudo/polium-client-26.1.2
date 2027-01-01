@@ -1,0 +1,238 @@
+name: Polium20830Client
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  jar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar a base (Meteor para 26.1.2)
+        run: |
+          git init -q .
+          git fetch -q --depth 1 https://github.com/MeteorDevelopment/meteor-client.git efb676db75f62853cf3e3c95af75d673839a0829
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Transformar em Polium20830Client
+        run: |
+          cat > patch.py <<'FIM'
+          import re, pathlib
+          R = pathlib.Path("src/main/java/meteordevelopment/meteorclient")
+          def sub(path, old, new):
+              p = pathlib.Path(path); t = p.read_text(encoding="utf-8")
+              assert old in t, (path, old)
+              p.write_text(t.replace(old, new), encoding="utf-8")
+
+          # Nome
+          sub("src/main/resources/fabric.mod.json", '"Meteor Client",', '"Polium20830Client",')
+          sub("src/main/resources/fabric.mod.json", '145,61,226', '0,110,255')
+
+          # Cores: preto e azul
+          theme = R / "gui/themes/meteor/MeteorGuiTheme.java"
+          for old, new in {
+              "145, 61, 226": "0, 110, 255",
+              "130, 0, 255": "0, 90, 230", "140, 30, 255": "30, 120, 255", "150, 60, 255": "60, 150, 255",
+              "100, 35, 170": "0, 60, 160",
+              "20, 20, 20, 200": "0, 0, 0, 220", "30, 30, 30, 200": "5, 10, 25, 220", "40, 40, 40, 200": "10, 20, 45, 220",
+              "50, 50, 50": "10, 25, 60",
+          }.items():
+              sub(theme, "SettingColor(" + old, "SettingColor(" + new)
+          sub(R / "utils/render/MeteorToast.java", "145, 61, 226", "0, 110, 255")
+
+          # Menu na tecla END
+          sub(R / "utils/misc/input/KeyBinds.java", "GLFW.GLFW_KEY_RIGHT_SHIFT, CATEGORY", "GLFW.GLFW_KEY_END, CATEGORY")
+
+          # Baritone dentro do jar
+          sub("build.gradle.kts", "compileOnly(libs.baritone)", "modInclude(libs.baritone)")
+
+          # Modulos extras
+          def module(name, cls, desc, cond, msg, limit=None, call="warning"):
+              extra, fmt = "", 'msg.get()'
+              if limit:
+                  extra = f"""
+              private final Setting<Integer> limit = sg.add(new IntSetting.Builder()
+                  .name("{limit[0]}").description("{limit[1]}")
+                  .defaultValue({limit[2]}).min(1).sliderMax({limit[3]}).build());
+          """
+              (R / f"systems/modules/player/{cls}.java").write_text(f"""package meteordevelopment.meteorclient.systems.modules.player;
+
+          import meteordevelopment.meteorclient.events.world.TickEvent;
+          import meteordevelopment.meteorclient.settings.*;
+          import meteordevelopment.meteorclient.systems.modules.Categories;
+          import meteordevelopment.meteorclient.systems.modules.Module;
+          import meteordevelopment.orbit.EventHandler;
+
+          public class {cls} extends Module {{
+              private final SettingGroup sg = settings.getDefaultGroup();
+          {extra}
+              private final Setting<String> msg = sg.add(new StringSetting.Builder()
+                  .name("message").description("Texto do aviso.").defaultValue("{msg}").build());
+
+              private final Setting<Integer> repeat = sg.add(new IntSetting.Builder()
+                  .name("repeat-seconds").description("Repetir o aviso a cada X segundos (0 = so uma vez).")
+                  .defaultValue(0).min(0).sliderMax(60).build());
+
+              private boolean active;
+              private int ticks;
+
+              public {cls}() {{
+                  super(Categories.Player, "{name}", "{desc}");
+              }}
+
+              @Override
+              public void onActivate() {{
+                  active = false;
+              }}
+
+              @EventHandler
+              private void onTick(TickEvent.Post event) {{
+                  if (mc.player == null) return;
+                  boolean now = {cond};
+                  ticks++;
+                  if (now && (!active || (repeat.get() > 0 && ticks >= repeat.get() * 20))) {{
+                      {call};
+                      ticks = 0;
+                  }}
+                  active = now;
+              }}
+          {METHODS.get(cls, "")}}}
+          """, encoding="utf-8")
+              sub(R / "systems/modules/Modules.java", "add(new AutoRespawn());", f"add(new AutoRespawn());\n        add(new {cls}());")
+
+          METHODS = {"ArmorAlert": """
+              private boolean armorLow() {
+                  for (var slot : new net.minecraft.world.entity.EquipmentSlot[]{net.minecraft.world.entity.EquipmentSlot.HEAD, net.minecraft.world.entity.EquipmentSlot.CHEST, net.minecraft.world.entity.EquipmentSlot.LEGS, net.minecraft.world.entity.EquipmentSlot.FEET}) {
+                      var item = mc.player.getItemBySlot(slot);
+                      if (item.isDamageableItem() && item.getMaxDamage() - item.getDamageValue() <= limit.get()) return true;
+                  }
+                  return false;
+              }
+          """, "DurabilityAlert": """
+              private boolean handLow() {
+                  var item = mc.player.getMainHandItem();
+                  return item.isDamageableItem() && item.getMaxDamage() - item.getDamageValue() <= limit.get();
+              }
+          """}
+          W = 'warning("%s", msg.get())'
+          module("death-coords", "DeathCoords", "Mostra onde voce morreu.", "mc.player.getHealth() <= 0", "Voce morreu em", call='info("%s X %d, Y %d, Z %d", msg.get(), (int) mc.player.getX(), (int) mc.player.getY(), (int) mc.player.getZ())')
+          module("low-health-alert", "LowHealthAlert", "Avisa vida baixa.", "mc.player.getHealth() > 0 && mc.player.getHealth() <= limit.get()", "Vida baixa!", ("health", "Vida minima (2 = 1 coracao).", 6, 20), W)
+          module("durability-alert", "DurabilityAlert", "Avisa item quase quebrando.", "handLow()", "Seu item esta quase quebrando!", ("durability", "Usos restantes.", 20, 200), W)
+          module("armor-alert", "ArmorAlert", "Avisa armadura quase quebrando.", "armorLow()", "Armadura quase quebrando!", ("durability", "Usos restantes.", 30, 200), W)
+          module("hunger-alert", "HungerAlert", "Avisa fome baixa.", "mc.player.getFoodData().getFoodLevel() <= limit.get()", "Voce esta com fome!", ("food", "Nivel de fome.", 6, 20), W)
+          module("totem-alert", "TotemAlert", "Avisa quando falta totem.", "!mc.player.getOffhandItem().is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING)", "Sem totem na mao secundaria!", call=W)
+          module("air-alert", "AirAlert", "Avisa quando o ar esta acabando.", "mc.player.isUnderWater() && mc.player.getAirSupply() <= limit.get() * 20", "Ar acabando!", ("seconds", "Segundos de ar restantes.", 5, 15), W)
+          module("elytra-alert", "ElytraAlert", "Avisa elytra quase quebrando.", "mc.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(net.minecraft.world.item.Items.ELYTRA) && mc.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).getMaxDamage() - mc.player.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).getDamageValue() <= limit.get()", "Elytra quase quebrando!", ("durability", "Usos restantes.", 30, 200), W)
+          module("inventory-full-alert", "InventoryFullAlert", "Avisa inventario cheio.", "mc.player.getInventory().getFreeSlot() == -1", "Inventario cheio!", call=W)
+          module("fire-alert", "FireAlert", "Avisa quando voce esta pegando fogo.", "mc.player.isOnFire()", "Voce esta pegando fogo!", call=W)
+          def auto(name, cls, desc, key, cond):
+              (R / f"systems/modules/player/{cls}.java").write_text(f"""package meteordevelopment.meteorclient.systems.modules.player;
+
+          import meteordevelopment.meteorclient.events.world.TickEvent;
+          import meteordevelopment.meteorclient.settings.*;
+          import meteordevelopment.meteorclient.systems.modules.Categories;
+          import meteordevelopment.meteorclient.systems.modules.Module;
+          import meteordevelopment.orbit.EventHandler;
+
+          public class {cls} extends Module {{
+              private final SettingGroup sg = settings.getDefaultGroup();
+          
+              private final Setting<Integer> interval = sg.add(new IntSetting.Builder()
+                  .name("interval-ticks").description("0 = segura direto; outro valor = aperta e solta.")
+                  .defaultValue(0).min(0).sliderMax(40).build());
+          
+              private final Setting<Boolean> onlySneaking = sg.add(new BoolSetting.Builder()
+                  .name("only-sneaking").description("So funciona agachado.")
+                  .defaultValue(false).build());
+          
+              private boolean holding;
+              private int ticks;
+
+              public {cls}() {{
+                  super(Categories.Player, "{name}", "{desc}");
+              }}
+
+              @Override
+              public void onDeactivate() {{
+                  if (holding) mc.options.{key}.setDown(false);
+                  holding = false;
+              }}
+
+              @EventHandler
+              private void onTick(TickEvent.Pre event) {{
+                  if (mc.player == null) return;
+                  boolean now = ({cond}) && (!onlySneaking.get() || mc.player.isShiftKeyDown());
+                  if (now && interval.get() > 0) now = (ticks++ / interval.get()) % 2 == 0;
+                  if (now) mc.options.{key}.setDown(true);
+                  else if (holding) mc.options.{key}.setDown(false);
+                  holding = now;
+              }}
+          }}
+          """, encoding="utf-8")
+              sub(R / "systems/modules/Modules.java", "add(new AutoRespawn());", f"add(new AutoRespawn());\n        add(new {cls}());")
+
+          auto("auto-swim", "AutoSwim", "Nada para cima sozinho na agua.", "keyJump", "mc.player.isInWater()")
+          auto("auto-mine", "AutoMine", "Segura o botao de quebrar.", "keyAttack", "true")
+          auto("auto-use", "AutoUse", "Segura o botao de usar.", "keyUse", "true")
+          # Texto no canto inferior esquerdo da tela inicial
+          sub(R / "mixin/TitleScreenMixin.java", "if (Config.get().titleScreenCredits.get()) TitleScreenCredits.render(graphics);", """if (Config.get().titleScreenCredits.get()) TitleScreenCredits.render(graphics);
+                  graphics.text(this.font, "Polium20830Client On Peak", 2, this.height - 20, 0xFF1E90FF);""")
+          module("arrow-alert", "ArrowAlert", "Avisa poucas flechas.", "mc.player.getInventory().countItem(net.minecraft.world.item.Items.ARROW) <= limit.get()", "Poucas flechas!", ("amount", "Quantidade minima.", 16, 64), W)
+          module("totem-count-alert", "TotemCountAlert", "Avisa poucos totems.", "mc.player.getInventory().countItem(net.minecraft.world.item.Items.TOTEM_OF_UNDYING) <= limit.get()", "Poucos totems!", ("amount", "Quantidade minima.", 2, 20), W)
+          module("crystal-alert", "CrystalAlert", "Avisa poucos cristais.", "mc.player.getInventory().countItem(net.minecraft.world.item.Items.END_CRYSTAL) <= limit.get()", "Poucos cristais!", ("amount", "Quantidade minima.", 16, 64), W)
+          module("gapple-alert", "GappleAlert", "Avisa poucas macas douradas.", "mc.player.getInventory().countItem(net.minecraft.world.item.Items.GOLDEN_APPLE) <= limit.get()", "Poucas macas douradas!", ("amount", "Quantidade minima.", 8, 64), W)
+          module("height-alert", "HeightAlert", "Avisa quando voce esta muito baixo.", "mc.player.getY() <= limit.get()", "Altura baixa!", ("y-level", "Altura Y.", 10, 128), W)
+          module("level-alert", "LevelAlert", "Avisa ao chegar em um nivel de XP.", "mc.player.experienceLevel >= limit.get()", "Nivel de XP alcancado!", ("level", "Nivel desejado.", 30, 100), call='info("%s", msg.get())')
+          module("pearl-alert", "PearlAlert", "Poucas ender pearls.", "mc.player.getInventory().countItem(net.minecraft.world.item.Items.ENDER_PEARL) <= limit.get()", "Poucas ender pearls!", ("amount", "Quantidade minima.", 4, 16), W)
+          module("rocket-alert", "RocketAlert", "Poucos foguetes.", "mc.player.getInventory().countItem(net.minecraft.world.item.Items.FIREWORK_ROCKET) <= limit.get()", "Poucos foguetes!", ("amount", "Quantidade minima.", 16, 64), W)
+          module("obsidian-alert", "ObsidianAlert", "Pouca obsidiana.", "mc.player.getInventory().countItem(net.minecraft.world.item.Items.OBSIDIAN) <= limit.get()", "Pouca obsidiana!", ("amount", "Quantidade minima.", 16, 64), W)
+          module("xp-bottle-alert", "XpBottleAlert", "Poucos frascos de XP.", "mc.player.getInventory().countItem(net.minecraft.world.item.Items.EXPERIENCE_BOTTLE) <= limit.get()", "Poucos frascos de XP!", ("amount", "Quantidade minima.", 16, 64), W)
+          # Switch de liga/desliga ao lado de cada modulo
+          wm = R / "gui/themes/meteor/widgets/WMeteorModule.java"
+          sub(wm, "width = pad + titleWidth + pad;", "width = pad + titleWidth + pad + theme.textHeight() * 1.8 + pad;")
+          sub(wm, "double w = width - pad * 2;", "double w = width - pad * 3 - theme.textHeight() * 1.8;")
+          sub(wm, "renderer.text(title, x, y + pad, theme.textColor.get(), false);", """renderer.text(title, x, y + pad, theme.textColor.get(), false);
+
+                  double sh = theme.textHeight();
+                  double sw = sh * 1.8;
+                  double sx = this.x + width - pad - sw;
+                  double inner = theme.scale(2);
+                  double knob = sh - inner * 2;
+                  renderer.quad(sx, y + pad, sw, sh, module.isActive() ? theme.accentColor.get() : theme.sliderRight.get());
+                  renderer.quad(sx + inner + (sw - knob - inner * 2) * animationProgress2, y + pad + inner, knob, knob, theme.textColor.get());""")
+          # Personalizacao: texto da tela inicial e switch
+          cfg = R / "systems/config/Config.java"
+          sub(cfg, "public final Setting<Boolean> titleScreenCredits =", """public final Setting<Boolean> poliumShow = sgVisual.add(new BoolSetting.Builder()
+                  .name("polium-title").description("Mostra o texto na tela inicial.").defaultValue(true).build());
+              public final Setting<String> poliumText = sgVisual.add(new StringSetting.Builder()
+                  .name("polium-title-text").description("Texto da tela inicial.").defaultValue("Polium20830Client On Peak").build());
+              public final Setting<SettingColor> poliumColor = sgVisual.add(new ColorSetting.Builder()
+                  .name("polium-title-color").description("Cor do texto.").defaultValue(new SettingColor(30, 144, 255)).build());
+              public final Setting<Integer> poliumX = sgVisual.add(new IntSetting.Builder()
+                  .name("polium-title-x").description("Distancia da esquerda.").defaultValue(2).min(0).sliderMax(400).build());
+              public final Setting<Integer> poliumY = sgVisual.add(new IntSetting.Builder()
+                  .name("polium-title-y").description("Distancia de baixo.").defaultValue(20).min(10).sliderMax(300).build());
+
+              public final Setting<Boolean> titleScreenCredits =""")
+          sub(R / "mixin/TitleScreenMixin.java", 'graphics.text(this.font, "Polium20830Client On Peak", 2, this.height - 20, 0xFF1E90FF);', "if (Config.get().poliumShow.get()) graphics.text(this.font, Config.get().poliumText.get(), Config.get().poliumX.get(), this.height - Config.get().poliumY.get(), Config.get().poliumColor.get().getPacked());")
+
+          theme = R / "gui/themes/meteor/MeteorGuiTheme.java"
+          sub(theme, "public final Setting<SettingColor> checkboxColor =", """public final Setting<SettingColor> switchOn = color("switch-on", "Switch ligado.", new SettingColor(0, 110, 255));
+              public final Setting<SettingColor> switchOff = color("switch-off", "Switch desligado.", new SettingColor(10, 25, 60));
+              public final Setting<SettingColor> switchKnob = color("switch-knob", "Bolinha do switch.", new SettingColor(255, 255, 255));
+              public final Setting<SettingColor> checkboxColor =""")
+          sub(wm, "theme.accentColor.get() : theme.sliderRight.get()", "theme.switchOn.get() : theme.switchOff.get()")
+          sub(wm, "knob, knob, theme.textColor.get());", "knob, knob, theme.switchKnob.get());")
+          FIM
+          python3 patch.py
+      - name: Compilar
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+          cd build/libs
+          for f in *.jar; do case "$f" in *sources*) rm "$f";; *) mv "$f" Polium20830Client-26.1.2.jar;; esac; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Polium20830Client
+          path: build/libs/*.jar
