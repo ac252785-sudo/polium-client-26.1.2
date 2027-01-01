@@ -639,6 +639,225 @@ jobs:
                   }""")
           sub(ex, "new SettingColor(255, 255, 255, 50)", "new SettingColor(0, 110, 255, 50)")
           sub(ex, "new SettingColor(255, 255, 255, 255)", "new SettingColor(0, 110, 255, 255)")
+          # Chunks mexidas e terminal de jogadores
+          H = """package meteordevelopment.meteorclient.systems.modules.render;
+
+          import meteordevelopment.meteorclient.events.packets.PacketEvent;
+          import meteordevelopment.meteorclient.events.world.TickEvent;
+          import meteordevelopment.meteorclient.settings.*;
+          import meteordevelopment.meteorclient.systems.modules.Categories;
+          import meteordevelopment.meteorclient.systems.modules.Module;
+          import meteordevelopment.meteorclient.utils.render.color.SettingColor;
+          import meteordevelopment.orbit.EventHandler;
+          """
+          chunks = H + """import meteordevelopment.meteorclient.events.render.Render3DEvent;
+          import meteordevelopment.meteorclient.renderer.ShapeMode;
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+          import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
+
+          import java.util.Set;
+          import java.util.concurrent.ConcurrentHashMap;
+
+          public class ModifiedChunks extends Module {
+              private final SettingGroup sg = settings.getDefaultGroup();
+              private final Setting<SettingColor> color = sg.add(new ColorSetting.Builder()
+                  .name("color").description("Cor das chunks mexidas.").defaultValue(new SettingColor(0, 110, 255, 60)).build());
+              private final Setting<Integer> y = sg.add(new IntSetting.Builder()
+                  .name("y-level").description("Altura do marcador.").defaultValue(64).min(-64).sliderRange(-64, 320).build());
+
+              private final Set<Long> chunks = ConcurrentHashMap.newKeySet();
+              private String dimension = "";
+
+              public ModifiedChunks() {
+                  super(Categories.Render, "modified-chunks", "Marca chunks onde algum bloco mudou.");
+              }
+
+              @Override
+              public void onActivate() {
+                  chunks.clear();
+              }
+
+              @EventHandler
+              private void onPacket(PacketEvent.Receive event) {
+                  if (event.packet instanceof ClientboundBlockUpdatePacket packet) mark(packet.getPos());
+                  else if (event.packet instanceof ClientboundSectionBlocksUpdatePacket packet) packet.runUpdates((pos, state) -> mark(pos));
+              }
+
+              private void mark(BlockPos pos) {
+                  chunks.add(((long) (pos.getX() >> 4) << 32) | ((pos.getZ() >> 4) & 0xFFFFFFFFL));
+              }
+
+              @EventHandler
+              private void onTick(TickEvent.Post event) {
+                  if (mc.level == null) return;
+                  String now = mc.level.dimension().toString();
+                  if (!now.equals(dimension)) {
+                      chunks.clear();
+                      dimension = now;
+                  }
+              }
+
+              @EventHandler
+              private void onRender(Render3DEvent event) {
+                  for (long key : chunks) {
+                      double x = (int) (key >> 32) * 16.0;
+                      double z = (int) key * 16.0;
+                      event.renderer.box(x, y.get(), z, x + 16, y.get() + 0.1, z + 16, color.get(), color.get(), ShapeMode.Both, 0);
+                  }
+              }
+          }
+          """
+          terminal = H + """import meteordevelopment.meteorclient.events.render.Render2DEvent;
+          import meteordevelopment.meteorclient.renderer.Renderer2D;
+          import meteordevelopment.meteorclient.renderer.text.TextRenderer;
+          import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
+          import net.minecraft.world.entity.EntityEvent;
+          import net.minecraft.world.entity.EquipmentSlot;
+          import net.minecraft.world.entity.player.Player;
+
+          import java.time.LocalTime;
+          import java.time.format.DateTimeFormatter;
+          import java.util.*;
+
+          public class PlayerTerminal extends Module {
+              private record State(String name, String item, String chest, boolean sneaking, boolean dead, boolean swinging) {}
+
+              private final SettingGroup sg = settings.getDefaultGroup();
+              private final SettingGroup sgLook = settings.createGroup("Visual");
+
+              private final Setting<Boolean> joins = toggle("join-leave", "Entrou e saiu do servidor.", true);
+              private final Setting<Boolean> view = toggle("render-range", "Apareceu e sumiu da vista.", true);
+              private final Setting<Boolean> items = toggle("held-item", "Troca de item na mao.", true);
+              private final Setting<Boolean> armor = toggle("chest-item", "Troca de peitoral ou elytra.", true);
+              private final Setting<Boolean> sneak = toggle("sneak", "Agachar.", false);
+              private final Setting<Boolean> swing = toggle("swing", "Bater ou usar a mao.", false);
+              private final Setting<Boolean> deaths = toggle("deaths", "Mortes.", true);
+              private final Setting<Boolean> totems = toggle("totem-pops", "Totem usado.", true);
+              private final Setting<Boolean> coords = toggle("coords", "Mostrar coordenadas.", true);
+              private final Setting<Boolean> time = toggle("time", "Mostrar hora.", true);
+              private final Setting<String> only = sg.add(new StringSetting.Builder()
+                  .name("only-player").description("So este jogador (vazio = todos).").defaultValue("").build());
+
+              private final Setting<Integer> x = number("x", 10, 0, 2000);
+              private final Setting<Integer> y = number("y", 200, 0, 1200);
+              private final Setting<Integer> width = number("width", 520, 100, 1200);
+              private final Setting<Integer> max = number("lines", 12, 1, 40);
+              private final Setting<SettingColor> textColor = sgLook.add(new ColorSetting.Builder()
+                  .name("text-color").defaultValue(new SettingColor(90, 170, 255)).build());
+              private final Setting<SettingColor> background = sgLook.add(new ColorSetting.Builder()
+                  .name("background").defaultValue(new SettingColor(0, 0, 0, 170)).build());
+
+              private final Deque<String> log = new ArrayDeque<>();
+              private Map<UUID, State> states = new HashMap<>();
+              private Set<String> online = new HashSet<>();
+
+              public PlayerTerminal() {
+                  super(Categories.Render, "player-terminal", "Terminal com as acoes dos jogadores.");
+              }
+
+              private Setting<Boolean> toggle(String name, String desc, boolean def) {
+                  return sg.add(new BoolSetting.Builder().name(name).description(desc).defaultValue(def).build());
+              }
+
+              private Setting<Integer> number(String name, int def, int min, int sliderMax) {
+                  return sgLook.add(new IntSetting.Builder().name(name).defaultValue(def).min(min).sliderMax(sliderMax).build());
+              }
+
+              @Override
+              public void onActivate() {
+                  log.clear();
+                  states = new HashMap<>();
+                  online = new HashSet<>();
+              }
+
+              private void add(String name, String text) {
+                  if (!only.get().isEmpty() && !only.get().equalsIgnoreCase(name)) return;
+                  String stamp = time.get() ? "[" + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + "] " : "";
+                  log.addLast(stamp + name + " " + text);
+                  while (log.size() > max.get()) log.removeFirst();
+              }
+
+              private String at(Player p) {
+                  return coords.get() ? " (" + p.getBlockX() + " " + p.getBlockY() + " " + p.getBlockZ() + ")" : "";
+              }
+
+              @EventHandler
+              private void onTick(TickEvent.Post event) {
+                  if (mc.level == null || mc.player == null || mc.getConnection() == null) return;
+
+                  Set<String> names = new HashSet<>();
+                  for (var info : mc.getConnection().getOnlinePlayers()) names.add(info.getProfile().name());
+                  if (joins.get() && !online.isEmpty()) {
+                      for (String n : names) if (!online.contains(n)) add(n, "entrou no servidor");
+                      for (String n : online) if (!names.contains(n)) add(n, "saiu do servidor");
+                  }
+                  online = names;
+
+                  Map<UUID, State> next = new HashMap<>();
+                  for (Player p : mc.level.players()) {
+                      if (p == mc.player) continue;
+                      State s = new State(p.getName().getString(), p.getMainHandItem().getHoverName().getString(),
+                          p.getItemBySlot(EquipmentSlot.CHEST).getHoverName().getString(), p.isShiftKeyDown(), p.isDeadOrDying(), p.swinging);
+                      next.put(p.getUUID(), s);
+                      State old = states.get(p.getUUID());
+                      if (old == null) {
+                          if (view.get()) add(s.name(), "apareceu" + at(p));
+                          continue;
+                      }
+                      if (items.get() && !s.item().equals(old.item())) add(s.name(), "segura " + s.item());
+                      if (armor.get() && !s.chest().equals(old.chest())) add(s.name(), "equipou no peito " + s.chest());
+                      if (sneak.get() && s.sneaking() != old.sneaking()) add(s.name(), s.sneaking() ? "agachou" : "levantou");
+                      if (swing.get() && s.swinging() && !old.swinging()) add(s.name(), "usou a mao" + at(p));
+                      if (deaths.get() && s.dead() && !old.dead()) add(s.name(), "morreu" + at(p));
+                  }
+                  if (view.get()) {
+                      states.forEach((id, s) -> {
+                          if (!next.containsKey(id)) add(s.name(), "sumiu da vista");
+                      });
+                  }
+                  states = next;
+              }
+
+              @EventHandler
+              private void onPacket(PacketEvent.Receive event) {
+                  if (!totems.get() || mc.level == null) return;
+                  if (event.packet instanceof ClientboundEntityEventPacket packet && packet.getEventId() == EntityEvent.PROTECTED_FROM_DEATH
+                      && packet.getEntity(mc.level) instanceof Player p) {
+                      mc.execute(() -> add(p.getName().getString(), "usou um totem" + at(p)));
+                  }
+              }
+
+              @EventHandler
+              private void onRender(Render2DEvent event) {
+                  TextRenderer text = TextRenderer.get();
+                  double line = text.getHeight(true) + 2;
+
+                  Renderer2D.COLOR.begin();
+                  Renderer2D.COLOR.quad(x.get(), y.get(), width.get(), line * (max.get() + 1) + 8, background.get());
+                  Renderer2D.COLOR.render();
+
+                  text.begin(1, false, false);
+                  double row = y.get() + 4;
+                  text.render("> Polium terminal", x.get() + 6, row, textColor.get(), true);
+                  for (String entry : log) {
+                      row += line;
+                      text.render(entry, x.get() + 6, row, textColor.get(), true);
+                  }
+                  text.end();
+              }
+          }
+          """
+          for cls, code in [("ModifiedChunks", chunks), ("PlayerTerminal", terminal)]:
+              (R / f"systems/modules/render/{cls}.java").write_text(code, encoding="utf-8")
+              sub(R / "systems/modules/Modules.java", "add(new AutoRespawn());", f"add(new AutoRespawn());\n        add(new meteordevelopment.meteorclient.systems.modules.render.{cls}());")
+          # Aba Terminal e tecla propria
+          cat = R / "systems/modules/Categories.java"
+          sub(cat, "public static boolean REGISTERING;", 'public static final Category Terminal = new Category("Terminal", () -> DisplayItemUtils.toStack(Items.COMMAND_BLOCK));\n\n    public static boolean REGISTERING;')
+          sub(cat, "Modules.registerCategory(Misc);", "Modules.registerCategory(Misc);\n        Modules.registerCategory(Terminal);")
+          pt = R / "systems/modules/render/PlayerTerminal.java"
+          sub(pt, 'super(Categories.Render, "player-terminal", "Terminal com as acoes dos jogadores.");', 'super(Categories.Terminal, "player-terminal", "Terminal com as acoes dos jogadores.");\n        keybind.set(true, org.lwjgl.glfw.GLFW.GLFW_KEY_PAGE_DOWN, 0);')
+          sub(pt, "        log.clear();\n", "")
           FIM
           python3 patch.py
       - name: Compilar
