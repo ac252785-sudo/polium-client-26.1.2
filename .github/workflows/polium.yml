@@ -27,19 +27,19 @@ jobs:
 
           # Nome
           sub("src/main/resources/fabric.mod.json", '"Meteor Client",', '"Polium20830Client",')
-          sub("src/main/resources/fabric.mod.json", '145,61,226', '0,110,255')
+          sub("src/main/resources/fabric.mod.json", '145,61,226', '0,40,140')
 
           # Cores: preto e azul
           theme = R / "gui/themes/meteor/MeteorGuiTheme.java"
           for old, new in {
-              "145, 61, 226": "0, 110, 255",
-              "130, 0, 255": "0, 90, 230", "140, 30, 255": "30, 120, 255", "150, 60, 255": "60, 150, 255",
-              "100, 35, 170": "0, 60, 160",
+              "145, 61, 226": "0, 40, 140",
+              "130, 0, 255": "0, 30, 115", "140, 30, 255": "10, 55, 165", "150, 60, 255": "20, 70, 190",
+              "100, 35, 170": "0, 20, 80",
               "20, 20, 20, 200": "0, 0, 0, 220", "30, 30, 30, 200": "5, 10, 25, 220", "40, 40, 40, 200": "10, 20, 45, 220",
-              "50, 50, 50": "10, 25, 60",
+              "50, 50, 50": "5, 12, 35",
           }.items():
               sub(theme, "SettingColor(" + old, "SettingColor(" + new)
-          sub(R / "utils/render/MeteorToast.java", "145, 61, 226", "0, 110, 255")
+          sub(R / "utils/render/MeteorToast.java", "145, 61, 226", "0, 40, 140")
 
           # Menu na tecla END
           sub(R / "utils/misc/input/KeyBinds.java", "GLFW.GLFW_KEY_RIGHT_SHIFT, CATEGORY", "GLFW.GLFW_KEY_END, CATEGORY")
@@ -208,7 +208,7 @@ jobs:
               public final Setting<String> poliumText = sgVisual.add(new StringSetting.Builder()
                   .name("polium-title-text").description("Texto da tela inicial.").defaultValue("Polium20830Client On Peak").build());
               public final Setting<SettingColor> poliumColor = sgVisual.add(new ColorSetting.Builder()
-                  .name("polium-title-color").description("Cor do texto.").defaultValue(new SettingColor(30, 144, 255)).build());
+                  .name("polium-title-color").description("Cor do texto.").defaultValue(new SettingColor(20, 70, 190)).build());
               public final Setting<Integer> poliumX = sgVisual.add(new IntSetting.Builder()
                   .name("polium-title-x").description("Distancia da esquerda.").defaultValue(2).min(0).sliderMax(400).build());
               public final Setting<Integer> poliumY = sgVisual.add(new IntSetting.Builder()
@@ -218,8 +218,8 @@ jobs:
           sub(R / "mixin/TitleScreenMixin.java", 'graphics.text(this.font, "Polium20830Client On Peak", 2, this.height - 20, 0xFF1E90FF);', "if (Config.get().poliumShow.get()) graphics.text(this.font, Config.get().poliumText.get(), Config.get().poliumX.get(), this.height - Config.get().poliumY.get(), Config.get().poliumColor.get().getPacked());")
 
           theme = R / "gui/themes/meteor/MeteorGuiTheme.java"
-          sub(theme, "public final Setting<SettingColor> checkboxColor =", """public final Setting<SettingColor> switchOn = color("switch-on", "Switch ligado.", new SettingColor(0, 110, 255));
-              public final Setting<SettingColor> switchOff = color("switch-off", "Switch desligado.", new SettingColor(10, 25, 60));
+          sub(theme, "public final Setting<SettingColor> checkboxColor =", """public final Setting<SettingColor> switchOn = color("switch-on", "Switch ligado.", new SettingColor(0, 40, 140));
+              public final Setting<SettingColor> switchOff = color("switch-off", "Switch desligado.", new SettingColor(5, 12, 35));
               public final Setting<SettingColor> switchKnob = color("switch-knob", "Bolinha do switch.", new SettingColor(255, 255, 255));
               public final Setting<SettingColor> checkboxColor =""")
           sub(wm, "theme.accentColor.get() : theme.sliderRight.get()", "theme.switchOn.get() : theme.switchOff.get()")
@@ -582,8 +582,8 @@ jobs:
                           Math.max(start.x, other.x) + 1, Math.max(start.y, other.y) + 1, Math.max(start.z, other.z) + 1,
                           sideColor.get(), lineColor.get(), shapeMode.get(), 0);
                   }""")
-          sub(ex, "new SettingColor(255, 255, 255, 50)", "new SettingColor(0, 110, 255, 50)")
-          sub(ex, "new SettingColor(255, 255, 255, 255)", "new SettingColor(0, 110, 255, 255)")
+          sub(ex, "new SettingColor(255, 255, 255, 50)", "new SettingColor(0, 40, 140, 50)")
+          sub(ex, "new SettingColor(255, 255, 255, 255)", "new SettingColor(0, 40, 140, 255)")
           # Chunks mexidas e terminal de jogadores
           H = """package meteordevelopment.meteorclient.systems.modules.render;
 
@@ -607,7 +607,7 @@ jobs:
           public class ModifiedChunks extends Module {
               private final SettingGroup sg = settings.getDefaultGroup();
               private final Setting<SettingColor> color = sg.add(new ColorSetting.Builder()
-                  .name("color").description("Cor das chunks mexidas.").defaultValue(new SettingColor(0, 110, 255, 60)).build());
+                  .name("color").description("Cor das chunks mexidas.").defaultValue(new SettingColor(0, 40, 140, 60)).build());
               private final Setting<Integer> y = sg.add(new IntSetting.Builder()
                   .name("y-level").description("Altura do marcador.").defaultValue(64).min(-64).sliderRange(-64, 320).build());
 
@@ -689,7 +689,7 @@ jobs:
               private final Setting<Integer> width = number("width", 520, 100, 1200);
               private final Setting<Integer> max = number("lines", 12, 1, 40);
               private final Setting<SettingColor> textColor = sgLook.add(new ColorSetting.Builder()
-                  .name("text-color").defaultValue(new SettingColor(90, 170, 255)).build());
+                  .name("text-color").defaultValue(new SettingColor(40, 90, 210)).build());
               private final Setting<SettingColor> background = sgLook.add(new ColorSetting.Builder()
                   .name("background").defaultValue(new SettingColor(0, 0, 0, 170)).build());
 
@@ -955,7 +955,7 @@ jobs:
               private final Setting<Integer> x = number("x", 600, 2000);
               private final Setting<Integer> y = number("y", 500, 1200);
               private final Setting<SettingColor> textColor = sg.add(new ColorSetting.Builder()
-                  .name("text-color").defaultValue(new SettingColor(90, 170, 255)).build());
+                  .name("text-color").defaultValue(new SettingColor(40, 90, 210)).build());
               private final Setting<SettingColor> background = sg.add(new ColorSetting.Builder()
                   .name("background").defaultValue(new SettingColor(0, 0, 0, 170)).build());
 
@@ -989,6 +989,92 @@ jobs:
           }
           """, encoding="utf-8")
           sub(R / "systems/modules/Modules.java", "add(new AutoRespawn());", "add(new AutoRespawn());\n        add(new meteordevelopment.meteorclient.systems.modules.render.TargetPanel());")
+          # Animacao ao ligar e desligar modulos
+          (R / "systems/modules/render/ToggleAnimation.java").write_text("""package meteordevelopment.meteorclient.systems.modules.render;
+
+          import meteordevelopment.meteorclient.events.render.Render2DEvent;
+          import meteordevelopment.meteorclient.renderer.Renderer2D;
+          import meteordevelopment.meteorclient.renderer.text.TextRenderer;
+          import meteordevelopment.meteorclient.settings.*;
+          import meteordevelopment.meteorclient.systems.modules.Categories;
+          import meteordevelopment.meteorclient.systems.modules.Module;
+          import meteordevelopment.meteorclient.systems.modules.Modules;
+          import meteordevelopment.meteorclient.utils.render.color.SettingColor;
+          import meteordevelopment.orbit.EventHandler;
+
+          import java.util.*;
+
+          public class ToggleAnimation extends Module {
+              private record Note(String text, boolean on, long start) {}
+
+              private final SettingGroup sg = settings.getDefaultGroup();
+              private final Setting<Integer> duration = sg.add(new IntSetting.Builder()
+                  .name("duration-ms").description("Tempo do aviso na tela.").defaultValue(1800).min(600).sliderMax(5000).build());
+              private final Setting<SettingColor> background = sg.add(new ColorSetting.Builder()
+                  .name("background").defaultValue(new SettingColor(0, 0, 0, 220)).build());
+              private final Setting<SettingColor> accent = sg.add(new ColorSetting.Builder()
+                  .name("accent").defaultValue(new SettingColor(0, 40, 140)).build());
+              private final Setting<SettingColor> textColor = sg.add(new ColorSetting.Builder()
+                  .name("text-color").defaultValue(new SettingColor(255, 255, 255)).build());
+
+              private final List<Note> notes = new ArrayList<>();
+              private Set<Module> known = new HashSet<>();
+              private boolean ready;
+
+              public ToggleAnimation() {
+                  super(Categories.Render, "toggle-animation", "Animacao quando um modulo liga ou desliga.");
+              }
+
+              @Override
+              public void onActivate() {
+                  notes.clear();
+                  ready = false;
+              }
+
+              @EventHandler
+              private void onRender(Render2DEvent event) {
+                  long now = System.currentTimeMillis();
+                  Set<Module> active = new HashSet<>(Modules.get().getActive());
+                  if (ready) {
+                      for (Module m : active) if (!known.contains(m)) notes.add(new Note(m.title + " ativado", true, now));
+                      for (Module m : known) if (!active.contains(m)) notes.add(new Note(m.title + " desativado", false, now));
+                  }
+                  known = active;
+                  ready = true;
+
+                  notes.removeIf(n -> now - n.start() > duration.get());
+                  while (notes.size() > 6) notes.remove(0);
+
+                  TextRenderer text = TextRenderer.get();
+                  double height = text.getHeight(true) + 12;
+                  double row = mc.getWindow().getHeight() - 60 - height;
+
+                  for (Note note : notes) {
+                      long age = now - note.start();
+                      double in = Math.min(1, age / 250.0);
+                      double out = Math.min(1, (duration.get() - age) / 250.0);
+                      double t = Math.max(0, Math.min(in, out));
+                      double ease = 1 - Math.pow(1 - t, 3);
+                      double width = text.getWidth(note.text(), true) + 24;
+                      double x = mc.getWindow().getWidth() - (width + 10) * ease;
+                      double left = (duration.get() - age) / (double) duration.get();
+
+                      Renderer2D.COLOR.begin();
+                      Renderer2D.COLOR.quad(x, row, width, height, background.get());
+                      Renderer2D.COLOR.quad(x, row, 4, height, note.on() ? accent.get() : textColor.get());
+                      Renderer2D.COLOR.quad(x, row + height - 2, width * left, 2, accent.get());
+                      Renderer2D.COLOR.render();
+
+                      text.begin(1, false, false);
+                      text.render(note.text(), x + 14, row + 6, textColor.get(), true);
+                      text.end();
+
+                      row -= height + 6;
+                  }
+              }
+          }
+          """, encoding="utf-8")
+          sub(R / "systems/modules/Modules.java", "add(new AutoRespawn());", "add(new AutoRespawn());\n        add(new meteordevelopment.meteorclient.systems.modules.render.ToggleAnimation());")
           FIM
           python3 patch.py
       - name: Compilar
