@@ -250,7 +250,7 @@ jobs:
           import java.util.Set;
 
           public class MaceBot extends Module {
-              private enum Phase { CLIMB, DIVE, DROP }
+              private enum Phase { CLIMB, APPROACH, DROP }
 
               private final SettingGroup sg = settings.getDefaultGroup();
 
@@ -267,10 +267,10 @@ jobs:
                   .name("dive-height").description("Altura acima do alvo antes de mergulhar.").defaultValue(30).min(8).sliderMax(80).build());
 
               private final Setting<Integer> swapDistance = sg.add(new IntSetting.Builder()
-                  .name("swap-distance").description("Distancia para trocar a elytra pelo peitoral.").defaultValue(8).min(4).sliderMax(16).build());
+                  .name("drop-radius").description("Distancia horizontal do alvo para trocar a elytra e cair.").defaultValue(6).min(2).sliderMax(16).build());
 
               private final Setting<Integer> groundMargin = sg.add(new IntSetting.Builder()
-                  .name("ground-margin").description("Distancia do chao para abortar o mergulho.").defaultValue(12).min(5).sliderMax(30).build());
+                  .name("ground-margin").description("Distancia do chao para abortar quando vai errar.").defaultValue(8).min(5).sliderMax(30).build());
 
               private final Setting<Integer> rocketDelay = sg.add(new IntSetting.Builder()
                   .name("rocket-delay").description("Ticks entre foguetes.").defaultValue(20).min(5).sliderMax(60).build());
@@ -293,7 +293,10 @@ jobs:
 
               @Override
               public void onDeactivate() {
-                  if (mc.player != null && phase == Phase.DROP) equipElytra();
+                  if (mc.player == null || phase != Phase.DROP) return;
+                  phase = Phase.CLIMB;
+                  FindItemResult elytra = InvUtils.find(Items.ELYTRA);
+                  if (elytra.found()) InvUtils.move().from(elytra.slot()).toArmor(2);
               }
 
               @EventHandler
@@ -315,6 +318,10 @@ jobs:
                           equipElytra();
                           phase = Phase.CLIMB;
                       }
+                      if (!mc.player.onGround() && !mc.player.isFallFlying() && mc.player.getDeltaMovement().y < -0.5
+                          && mc.player.tryToStartFallFlying()) {
+                          mc.player.connection.send(new ServerboundPlayerCommandPacket(mc.player, ServerboundPlayerCommandPacket.Action.START_FALL_FLYING));
+                      }
                       return;
                   }
 
@@ -326,7 +333,6 @@ jobs:
                   double flat = Math.sqrt(dx * dx + dz * dz);
                   float yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90;
                   float pitch = (float) -Math.toDegrees(Math.atan2(dy, flat));
-                  boolean groundNear = !mc.level.noCollision(mc.player, mc.player.getBoundingBox().expandTowards(0, -groundMargin.get(), 0));
 
                   mc.player.setYRot(yaw);
 
@@ -344,28 +350,45 @@ jobs:
                       }
                       mc.player.setXRot(flat < 10 ? -85 : -55);
                       useRocket(rocket);
-                      if (-dy >= height.get()) phase = Phase.DIVE;
-                  } else if (phase == Phase.DIVE) {
-                      mc.player.setXRot(pitch);
-                      double distance = eye.distanceTo(aim);
-                      if (distance <= swapDistance.get()) {
-                          if (equipChestplate()) phase = Phase.DROP;
-                      } else if (groundNear || !mc.player.isFallFlying()) {
+                      if (-dy >= height.get()) phase = Phase.APPROACH;
+                  } else if (phase == Phase.APPROACH) {
+                      if (!mc.player.isFallFlying() || -dy < 8) {
                           phase = Phase.CLIMB;
+                          return;
                       }
+                      if (flat <= swapDistance.get()) {
+                          if (equipChestplate()) phase = Phase.DROP;
+                          return;
+                      }
+                      mc.player.setXRot((float) -Math.toDegrees(Math.atan2(dy + height.get(), flat)));
+                      useRocket(rocket);
                   } else {
                       mc.player.setXRot(pitch);
+                      InvUtils.swap(mace.slot(), false);
+
+                      Vec3 velocity = mc.player.getDeltaMovement();
+                      double vx = Math.max(-1, Math.min(1, dx * 0.35));
+                      double vz = Math.max(-1, Math.min(1, dz * 0.35));
+                      mc.player.setDeltaMovement(vx, velocity.y, vz);
+
+                      double margin = Math.max(groundMargin.get(), -velocity.y * 5);
+                      boolean willMiss = flat > reach.get()
+                          && !mc.level.noCollision(mc.player, mc.player.getBoundingBox().expandTowards(0, -margin, 0));
+
                       if (target.getBoundingBox().distanceToSqr(eye) <= reach.get() * reach.get() && mc.player.fallDistance > 1.5) {
-                          InvUtils.swap(mace.slot(), false);
                           mc.gameMode.attack(mc.player, target);
                           mc.player.swing(InteractionHand.MAIN_HAND);
-                          equipElytra();
-                          phase = Phase.CLIMB;
-                      } else if (groundNear || dy > 1 || mc.player.onGround()) {
-                          equipElytra();
-                          phase = Phase.CLIMB;
+                          recover();
+                      } else if (willMiss || dy > 1 || mc.player.onGround()) {
+                          recover();
                       }
                   }
+              }
+
+              private void recover() {
+                  equipElytra();
+                  rocketTimer = 0;
+                  phase = Phase.CLIMB;
               }
 
               private boolean isTarget(Entity entity) {
